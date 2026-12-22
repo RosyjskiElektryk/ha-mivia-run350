@@ -17,6 +17,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .const import (
     CONF_ADDRESS,
     BATTERY_LEVEL_STATE_UUID,
+    BATTERY_LEVEL_STATUS_UUID,
     BATTERY_LEVEL_UUID,
     BATTERY_POWER_STATE_UUID,
     BATTERY_SERVICE_UUID,
@@ -180,7 +181,7 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
         debug_enabled = _LOGGER.isEnabledFor(logging.DEBUG)
         # RSSI and advertisement payload belong to the latest scanner service info.
         service_info = bluetooth.async_last_service_info(
-            self.hass, self.address, connectable=True
+            self.hass, self.address, connectable=False
         )
         rssi = service_info.rssi if service_info else None
         packet_data["rssi"] = rssi
@@ -354,6 +355,7 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
                 ("battery_level", BATTERY_LEVEL_UUID),
                 ("battery_power_state", BATTERY_POWER_STATE_UUID),
                 ("battery_level_state", BATTERY_LEVEL_STATE_UUID),
+                ("battery_level_status", BATTERY_LEVEL_STATUS_UUID),
             )
             if battery_service is not None:
                 for key, char_uuid in battery_characteristics:
@@ -385,16 +387,23 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
                             )
                             packet_data["battery_power_state_raw"] = raw_value.hex(" ")
                         elif key == "battery_level_state" and raw_value:
-                            if raw_value[0] <= 100 and packet_data.get("battery_level") is None:
-                                packet_data["battery_level"] = raw_value[0]
-                            if len(raw_value) > 1:
-                                charging_state = (raw_value[1] & 0x30) >> 4
-                                packet_data["is_charging"] = (
-                                    True if charging_state == 3
-                                    else False if charging_state in (1, 2)
-                                    else None
-                                )
-                                packet_data["battery_power_state_raw"] = raw_value[1:2].hex(" ")
+                            # 0x2A1B is the legacy Battery Level State characteristic.
+                            # Its layout is not the Battery Level Status (0x2BED)
+                            # layout; retain the raw value without guessing fields.
+                            packet_data["battery_level_state_raw"] = raw_value.hex(" ")
+                        elif key == "battery_level_status" and raw_value:
+                            # 0x2BED: Flags, 2-byte Power State, then optional
+                            # Identifier (bit 0), Battery Level (bit 1), and
+                            # Additional Status (bit 2).
+                            flags = raw_value[0]
+                            offset = 3
+                            if flags & 0x01:
+                                offset += 2
+                            if flags & 0x02 and len(raw_value) > offset:
+                                level = raw_value[offset]
+                                if level <= 100 and packet_data.get("battery_level") is None:
+                                    packet_data["battery_level"] = level
+                            packet_data["battery_level_status_raw"] = raw_value.hex(" ")
                     except Exception as err:  # noqa: BLE001
                         battery_read_status[key] = f"read_failed: {type(err).__name__}"
                         _LOGGER.debug(
