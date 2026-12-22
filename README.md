@@ -16,7 +16,7 @@ Experimental custom integration for reading data from the **MiVia Run 350** over
 - Expose experimental BLE diagnostics for notification traffic and connection state.
 - Read the standard Bluetooth Device Information Service when available (firmware, software, hardware, model, and manufacturer revisions).
 - Expose the discovered GATT service/characteristic/descriptor inventory and standard battery-service capability diagnostics.
-- Provide a one-shot **Test E00A** button that sends `0F 02` only when explicitly pressed; the result distinguishes a matching response prefix, another notification, or no notification.
+- Provide a one-shot **Test E00A** button that sends `0F 02` only when explicitly pressed; the result distinguishes a notification with the `0F 02` prefix, another notification, or no notification.
 
 The version-0 Mercury payload is decoded as big-endian fields: distance (u32), steps (u32), active time (u32), total calories (u16), active calories (u16). Distance and active-time fields are exposed as raw values because their units/scaling have not yet been independently verified.
 
