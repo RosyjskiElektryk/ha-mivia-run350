@@ -14,6 +14,7 @@ Experimental custom integration for reading data from the **MiVia Run 350** over
 - Expose steps, total calories, active calories, raw distance, and raw active time.
 - Expose RSSI and raw advertisement metadata from Home Assistant's Bluetooth scanner. Advertisement lookup uses `connectable=False` to include non-connectable scanner observations; the GATT connection itself still uses a connectable device.
 - Expose experimental BLE diagnostics for notification traffic and connection state.
+- Expose proprietary E00A service, characteristic, GATT properties, and CCCD discovery metadata as separate diagnostic sensors; these describe the vendor-specific channel, not a standard battery service.
 - Read the standard Bluetooth Device Information Service when available (firmware, software, hardware, model, and manufacturer revisions).
 - Expose the discovered GATT service/characteristic/descriptor inventory and standard battery-service capability diagnostics.
 - Provide a one-shot **Test E00A** button that sends `0F 02` only when explicitly pressed; the result distinguishes a notification with the `0F 02` prefix, another notification, or no notification.
