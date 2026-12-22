@@ -147,7 +147,7 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
     async def _async_update_data(self) -> dict:
         """Connect, subscribe to notifications and request watch data."""
         started_at = datetime.now(timezone.utc)
-        packet_data: dict = {}
+        packet_data: dict = {"battery_level": None, "is_charging": None}
 
         def increment_counter(key: str) -> None:
             packet_data[key] = packet_data.get(key, self._last_data.get(key, 0)) + 1
@@ -186,14 +186,14 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
         if service_info is not None:
             packet_data["advertisement_local_name"] = service_info.name
             packet_data["advertisement_connectable"] = service_info.connectable
-            packet_data["advertisement_service_uuids"] = list(service_info.service_uuids)
+            packet_data["advertisement_service_uuids"] = list(service_info.service_uuids or [])
             packet_data["advertisement_manufacturer_data"] = {
                 str(company_id): bytes(value).hex(" ")
-                for company_id, value in service_info.manufacturer_data.items()
+                for company_id, value in (service_info.manufacturer_data or {}).items()
             }
             packet_data["advertisement_service_data"] = {
                 str(uuid): bytes(value).hex(" ")
-                for uuid, value in service_info.service_data.items()
+                for uuid, value in (service_info.service_data or {}).items()
             }
         if debug_enabled:
             _LOGGER.debug(
