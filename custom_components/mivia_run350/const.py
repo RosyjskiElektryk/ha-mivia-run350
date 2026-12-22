@@ -6,6 +6,12 @@ CONF_ADDRESS = "address"
 CONTROL_POINT_SERVICE_UUID = "0a0a1010-0a00-1000-8000-00805f9b34fb"
 CONTROL_POINT_CHARACTERISTIC_UUID = "0a0a1011-0a00-1000-8000-00805f9b34fb"
 
+# Standard Bluetooth Battery Service and characteristics.
+BATTERY_SERVICE_UUID = "0000180f-0000-1000-8000-00805f9b34fb"
+BATTERY_LEVEL_UUID = "00002a19-0000-1000-8000-00805f9b34fb"
+BATTERY_POWER_STATE_UUID = "00002a1a-0000-1000-8000-00805f9b34fb"
+BATTERY_LEVEL_STATE_UUID = "00002a1b-0000-1000-8000-00805f9b34fb"
+
 # Standard Bluetooth Device Information Service (read-only characteristics).
 DEVICE_INFO_SERVICE_UUID = "0000180a-0000-1000-8000-00805f9b34fb"
 DEVICE_INFO_CHARACTERISTICS = {
@@ -22,7 +28,7 @@ OPCODE_INSTANTANEOUS_DATA = 0x40
 EVENT_INSTANTANEOUS_DATA = 0x71
 
 # Additional notify/indicate characteristics discovered on the watch.
-# These are monitored passively; no undocumented commands are sent to them.
+# Normal updates only listen; the only writes are from the manual E00A test.
 DIAGNOSTIC_CHANNELS = {
     "e00a": "0a0ae00a-0a00-1000-8000-00805f9b34fb",
     "1011": "0a0a1011-0a00-1000-8000-00805f9b34fb",
@@ -31,3 +37,9 @@ DIAGNOSTIC_CHANNELS = {
     "e011": "0a0ae011-0a00-1000-8000-00805f9b34fb",
     "1012": "0a0a1012-0a00-1000-8000-00805f9b34fb",
 }
+
+# Manual E00A test (button). 0F 02 is the serial number request that the
+# companion app's library defines for this watch; the app itself never calls it.
+E00A_CHARACTERISTIC_UUID = DIAGNOSTIC_CHANNELS["e00a"]
+E00A_TEST_COMMAND = bytes((0x0F, 0x02))
+E00A_TEST_REPLY_TIMEOUT = 2
