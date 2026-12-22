@@ -182,7 +182,8 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
         service_info = bluetooth.async_last_service_info(
             self.hass, self.address, connectable=True
         )
-        packet_data["rssi"] = service_info.rssi if service_info else None
+        rssi = service_info.rssi if service_info else None
+        packet_data["rssi"] = rssi
         if service_info is not None:
             packet_data["advertisement_local_name"] = service_info.name
             packet_data["advertisement_connectable"] = service_info.connectable
