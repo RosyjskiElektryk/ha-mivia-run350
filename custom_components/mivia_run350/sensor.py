@@ -47,7 +47,8 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
                     ("standard_battery_service_found", "Standard Battery Service found", "mdi:battery"),
                     ("battery_level_characteristic_found", "Battery Level characteristic found", "mdi:battery-outline"),
                     ("battery_power_state_characteristic_found", "Battery Power State characteristic found", "mdi:battery-charging-outline"),
-                    ("battery_level_state_characteristic_found", "Battery Level State characteristic found", "mdi:battery-heart-outline"),
+                    ("battery_level_state_characteristic_found", "Legacy Battery Level State characteristic found", "mdi:battery-heart-outline"),
+                    ("battery_level_status_characteristic_found", "Battery Level Status characteristic found", "mdi:battery-heart-outline"),
                     ("connection_state", "Connection state", "mdi:bluetooth-connect"),
                     ("last_stage", "Last communication stage", "mdi:timeline-text-outline"),
                     ("last_error", "Last BLE error", "mdi:alert-circle-outline"),
@@ -214,6 +215,8 @@ class MiViaGattInventorySensor(MiViaBaseSensor):
             "battery_read_status": self.coordinator.data.get("battery_read_status", {}),
             "battery_level_state_characteristic_found": self.coordinator.data.get("battery_level_state_characteristic_found"),
             "battery_power_state_raw": self.coordinator.data.get("battery_power_state_raw"),
+            "battery_level_state_raw": self.coordinator.data.get("battery_level_state_raw"),
+            "battery_level_status_raw": self.coordinator.data.get("battery_level_status_raw"),
         }
 
 
