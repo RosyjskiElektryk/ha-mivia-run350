@@ -7,6 +7,7 @@ from homeassistant.const import EntityCategory, PERCENTAGE
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
+from .coordinator import MiViaCoordinator
 
 E00A_SERVICE_UUID = "0a0aee03-0a00-1000-8000-00805f9b34fb"
 E00A_CHARACTERISTIC_UUID = "0a0ae00a-0a00-1000-8000-00805f9b34fb"
@@ -41,14 +42,15 @@ def _get_e00a_gatt_info(coordinator: MiViaCoordinator) -> dict:
             result["characteristic_found"] = True
             result["characteristic_handle"] = characteristic.get("handle")
             properties = characteristic.get("properties", [])
-            result["gatt_properties"] = ", ".join(sorted(str(item) for item in properties))
+            result["gatt_properties"] = ", ".join(
+                sorted(str(item) for item in properties)
+            )
             for descriptor in characteristic.get("descriptors", []):
                 if str(descriptor.get("uuid", "")).lower() == CCCD_UUID:
                     result["cccd_found"] = True
                     result["cccd_handle"] = descriptor.get("handle")
             return result
     return result
-from .coordinator import MiViaCoordinator
 
 
 async def async_setup_entry(hass, entry, async_add_entities) -> None:
@@ -64,7 +66,10 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
             MiViaActiveTimeRawSensor(coordinator, entry),
             MiViaRssiSensor(coordinator, entry),
             MiViaGattInventorySensor(coordinator, entry),
-            *[MiViaE00aGattSensor(coordinator, entry, metric) for metric in E00A_GATT_METRICS],
+            *[
+                MiViaE00aGattSensor(coordinator, entry, metric)
+                for metric in E00A_GATT_METRICS
+            ],
             MiViaE00aTestSensor(coordinator, entry),
             *[
                 MiViaSystemDiagnosticSensor(coordinator, entry, key, name, icon)
