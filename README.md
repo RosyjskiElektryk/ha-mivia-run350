@@ -14,12 +14,13 @@ Experimental custom integration for reading data from the **MiVia Run 350** over
 - Expose steps, total calories, active calories, raw distance, and raw active time.
 - Expose RSSI when it is available from Home Assistant's Bluetooth scanner.
 - Expose experimental BLE diagnostics for notification traffic and connection state.
+- **Test E00A** button (diagnostic): on the next update (within about a minute) sends `0F 02` (serial number request) once to `e00a` and shows `reply` or `no reply` in the **E00A test result** sensor, with any reply bytes as attributes. The serial number itself is not kept.
 - Read the standard Bluetooth Device Information Service when available (firmware, software, hardware, model, and manufacturer revisions).
 - Expose the discovered GATT service/characteristic/descriptor inventory and additional battery write/CCCD diagnostics.
 
 The version-0 Mercury payload is decoded as big-endian fields: distance (u32), steps (u32), active time (u32), total calories (u16), active calories (u16). Distance and active-time fields are exposed as raw values because their units/scaling have not yet been independently verified.
 
-Battery polling is currently disabled. The `0F 17` write previously attempted on the proprietary `e00a` characteristic produced no response on the tested watch, and its meaning has not been verified. Proprietary wearable characteristics are monitored passively; no undocumented commands are sent.
+Battery polling is currently disabled. The `0F 17` write previously attempted on the proprietary `e00a` characteristic produced no response on the tested watch. The Android companion app's library does define `0F 17` as a battery request, but its only caller is an API that the app never uses, and the app shows no watch battery. Normal updates only listen on the proprietary wearable characteristics; writes to `e00a` happen only when you press **Test E00A**.
 
 ## Install manually
 
@@ -74,7 +75,7 @@ logger:
     bleak: debug
 ```
 
-Restart Home Assistant and inspect the logs if setup fails. Raw notifications from proprietary wearable channels are exposed as passive BLE diagnostics. No undocumented writes are sent.
+Restart Home Assistant and inspect the logs if setup fails. Raw notifications from proprietary wearable channels are exposed as passive BLE diagnostics.
 
 ## License
 

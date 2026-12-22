@@ -21,6 +21,9 @@ from .const import (
     DEVICE_INFO_CHARACTERISTICS,
     DEVICE_INFO_SERVICE_UUID,
     DIAGNOSTIC_CHANNELS,
+    E00A_CHARACTERISTIC_UUID,
+    E00A_TEST_COMMAND,
+    E00A_TEST_REPLY_TIMEOUT,
     EVENT_INSTANTANEOUS_DATA,
     OPCODE_INSTANTANEOUS_DATA,
 )
@@ -121,12 +124,21 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.address = entry.data[CONF_ADDRESS]
         self._last_data: dict = {}
+        self._e00a_test_requested = False
         super().__init__(
             hass,
             _LOGGER,
             name=DOMAIN,
             update_interval=timedelta(minutes=1),
         )
+
+    def request_e00a_test(self) -> None:
+        """Run the E00A test during the next successful update.
+
+        No refresh is forced: it could overlap a scheduled one and open a
+        second connection to the watch.
+        """
+        self._e00a_test_requested = True
 
     async def _async_update_data(self) -> dict:
         """Connect, subscribe to notifications and request watch data."""
@@ -176,6 +188,8 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
         instantaneous_received = asyncio.Event()
         instantaneous_struct_version: int | None = None
         diagnostic_notify_started: list[str] = []
+        e00a_packets: list[str] = []
+        e00a_received = asyncio.Event()
 
         def record_diagnostic_packet(channel: str, raw: bytes) -> None:
             """Store packet count, payload and timestamp for a GATT channel."""
@@ -213,6 +227,12 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
             """Create a handler that records raw packets from one GATT channel."""
             def handler(_sender, payload: bytearray) -> None:
                 raw = bytes(payload)
+                if channel == "e00a":
+                    # A 0F 02 reply ends with the serial number. Do not keep it.
+                    if raw[:2] == E00A_TEST_COMMAND:
+                        raw = raw[:4]
+                    e00a_packets.append(raw.hex(" "))
+                    e00a_received.set()
                 record_diagnostic_packet(channel, raw)
                 _LOGGER.debug(
                     "MiVia RX diagnostic channel=%s sender=%s payload=%s",
@@ -401,8 +421,38 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
                 instantaneous_received.wait(), timeout=NOTIFICATION_TIMEOUT
             )
 
-            # Proprietary wearable channels remain passive. Battery polling is
-            # intentionally disabled until the companion-app protocol is verified.
+            # Proprietary wearable channels stay passive unless the user pressed
+            # the test button. Battery polling stays disabled.
+            if self._e00a_test_requested:
+                self._e00a_test_requested = False
+                set_stage("e00a_test")
+                e00a_packets.clear()
+                e00a_received.clear()
+                if E00A_CHARACTERISTIC_UUID not in diagnostic_notify_started:
+                    result = "not run: e00a notifications not enabled"
+                else:
+                    try:
+                        record_tx("e00a", E00A_TEST_COMMAND)
+                        await client.write_gatt_char(
+                            E00A_CHARACTERISTIC_UUID,
+                            E00A_TEST_COMMAND,
+                            response=False,
+                        )
+                        try:
+                            await asyncio.wait_for(
+                                e00a_received.wait(), timeout=E00A_TEST_REPLY_TIMEOUT
+                            )
+                        except asyncio.TimeoutError:
+                            pass
+                        result = "reply" if e00a_packets else "no reply"
+                    except Exception as err:  # noqa: BLE001
+                        # A failed test must not discard the activity data.
+                        _LOGGER.warning("MiVia E00A test failed", exc_info=True)
+                        result = f"failed: {type(err).__name__}"
+                packet_data["e00a_test_result"] = result
+                packet_data["e00a_test_replies"] = list(e00a_packets)
+                packet_data["e00a_test_time"] = datetime.now(timezone.utc)
+
             packet_data["connection_state"] = "idle"
             packet_data["last_stage"] = "complete"
             packet_data["last_success"] = datetime.now(timezone.utc)

@@ -22,6 +22,7 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
             MiViaActiveTimeRawSensor(coordinator, entry),
             MiViaRssiSensor(coordinator, entry),
             MiViaGattInventorySensor(coordinator, entry),
+            MiViaE00aTestSensor(coordinator, entry),
             *[
                 MiViaSystemDiagnosticSensor(coordinator, entry, key, name, icon)
                 for key, name, icon in (
@@ -181,6 +182,25 @@ class MiViaGattInventorySensor(MiViaBaseSensor):
         return {
             "services": self.coordinator.data.get("gatt_inventory", []),
             "device_info_read_status": self.coordinator.data.get("device_info_read_status", {}),
+        }
+
+
+class MiViaE00aTestSensor(MiViaBaseSensor):
+    """Result of the manual E00A test, with the raw replies as attributes."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: MiViaCoordinator, entry) -> None:
+        super().__init__(
+            coordinator, entry, "e00a_test_result", "E00A test result", "mdi:test-tube"
+        )
+
+    @property
+    def extra_state_attributes(self):
+        """Expose the packets received after the request."""
+        return {
+            "replies": self.coordinator.data.get("e00a_test_replies", []),
+            "tested_at": self.coordinator.data.get("e00a_test_time"),
         }
 
 
