@@ -116,7 +116,7 @@ def parse_notification(data: bytes, struct_version: int | None) -> dict | None:
 
 
 class MiViaCoordinator(DataUpdateCoordinator[dict]):
-    """Fetch instantaneous and battery data from the watch over BLE."""
+    """Fetch instantaneous activity data from the watch over BLE."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.address = entry.data[CONF_ADDRESS]
@@ -339,10 +339,6 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
 
             # Proprietary MiWell characteristics are observed passively only.
             # No battery command is sent until its protocol is verified.
-            packet_data["battery_service_found"] = False
-            packet_data["battery_request_sent"] = False
-            packet_data["battery_response_received"] = False
-
             set_stage("subscribe_mercury")
             await client.start_notify(
                 CONTROL_POINT_CHARACTERISTIC_UUID, instantaneous_handler
