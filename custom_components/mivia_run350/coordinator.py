@@ -415,6 +415,7 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
                 packet_data["battery_level_characteristic_found"] = False
                 packet_data["battery_power_state_characteristic_found"] = False
                 packet_data["battery_level_state_characteristic_found"] = False
+                packet_data["battery_level_status_characteristic_found"] = False
             packet_data["battery_read_status"] = battery_read_status
 
             # Read only standard Device Information characteristics when exposed.
