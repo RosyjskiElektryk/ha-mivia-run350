@@ -105,7 +105,6 @@ class MiViaBatterySensor(MiViaBaseSensor):
     _attr_device_class = SensorDeviceClass.BATTERY
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_state_class = "measurement"
-    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(self, coordinator: MiViaCoordinator, entry) -> None:
         super().__init__(
