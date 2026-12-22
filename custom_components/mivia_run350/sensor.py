@@ -218,7 +218,7 @@ class MiViaGattInventorySensor(MiViaBaseSensor):
 
 
 class MiViaE00aTestSensor(MiViaBaseSensor):
-    """Result of the manual E00A test, with the raw replies as attributes."""
+    """Result of the manual E00A probe, with sanitized notification metadata."""
 
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
