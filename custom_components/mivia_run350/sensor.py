@@ -7,6 +7,47 @@ from homeassistant.const import EntityCategory, PERCENTAGE
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
+
+E00A_SERVICE_UUID = "0a0aee03-0a00-1000-8000-00805f9b34fb"
+E00A_CHARACTERISTIC_UUID = "0a0ae00a-0a00-1000-8000-00805f9b34fb"
+CCCD_UUID = "00002902-0000-1000-8000-00805f9b34fb"
+
+E00A_GATT_METRICS = (
+    ("service_found", "E00A service found"),
+    ("characteristic_found", "E00A characteristic found"),
+    ("characteristic_handle", "E00A characteristic handle"),
+    ("gatt_properties", "E00A GATT properties"),
+    ("cccd_found", "E00A CCCD found"),
+    ("cccd_handle", "E00A CCCD handle"),
+)
+
+
+def _get_e00a_gatt_info(coordinator: MiViaCoordinator) -> dict:
+    """Return E00A GATT metadata from the latest discovered inventory."""
+    result = {
+        "service_found": False,
+        "characteristic_found": False,
+        "characteristic_handle": None,
+        "gatt_properties": None,
+        "cccd_found": False,
+        "cccd_handle": None,
+    }
+    for service in coordinator.data.get("gatt_inventory", []):
+        if str(service.get("uuid", "")).lower() == E00A_SERVICE_UUID:
+            result["service_found"] = True
+        for characteristic in service.get("characteristics", []):
+            if str(characteristic.get("uuid", "")).lower() != E00A_CHARACTERISTIC_UUID:
+                continue
+            result["characteristic_found"] = True
+            result["characteristic_handle"] = characteristic.get("handle")
+            properties = characteristic.get("properties", [])
+            result["gatt_properties"] = ", ".join(sorted(str(item) for item in properties))
+            for descriptor in characteristic.get("descriptors", []):
+                if str(descriptor.get("uuid", "")).lower() == CCCD_UUID:
+                    result["cccd_found"] = True
+                    result["cccd_handle"] = descriptor.get("handle")
+            return result
+    return result
 from .coordinator import MiViaCoordinator
 
 
@@ -23,6 +64,7 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
             MiViaActiveTimeRawSensor(coordinator, entry),
             MiViaRssiSensor(coordinator, entry),
             MiViaGattInventorySensor(coordinator, entry),
+            *[MiViaE00aGattSensor(coordinator, entry, metric) for metric in E00A_GATT_METRICS],
             MiViaE00aTestSensor(coordinator, entry),
             *[
                 MiViaSystemDiagnosticSensor(coordinator, entry, key, name, icon)
@@ -237,6 +279,28 @@ class MiViaE00aTestSensor(MiViaBaseSensor):
             "replies": self.coordinator.data.get("e00a_test_replies", []),
             "tested_at": self.coordinator.data.get("e00a_test_time"),
         }
+
+
+class MiViaE00aGattSensor(MiViaBaseSensor):
+    """Expose proprietary E00A characteristic and CCCD discovery metadata."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: MiViaCoordinator, entry, metric: str) -> None:
+        labels = dict(E00A_GATT_METRICS)
+        super().__init__(
+            coordinator,
+            entry,
+            f"e00a_{metric}",
+            labels[metric],
+            "mdi:bluetooth-settings",
+        )
+        self._metric = metric
+
+    @property
+    def native_value(self):
+        """Return metadata derived from the latest GATT inventory."""
+        return _get_e00a_gatt_info(self.coordinator).get(self._metric)
 
 
 class MiViaDiagnosticSensor(MiViaBaseSensor):
