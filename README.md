@@ -75,7 +75,7 @@ logger:
     bleak: debug
 ```
 
-Restart Home Assistant and inspect the logs if setup fails. Raw notifications from proprietary wearable channels are exposed as passive BLE diagnostics. No undocumented writes are sent.
+Restart Home Assistant and inspect the logs if setup fails. Raw notifications from proprietary wearable channels are exposed as passive BLE diagnostics, with E00A payloads redacted. Normal refreshes send only the confirmed Mercury `40 01` command; `0F 02` is sent only after pressing the diagnostic button.
 
 ## License
 
