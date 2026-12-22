@@ -20,7 +20,6 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
             MiViaActiveCaloriesSensor(coordinator, entry),
             MiViaDistanceRawSensor(coordinator, entry),
             MiViaActiveTimeRawSensor(coordinator, entry),
-            MiViaBatterySensor(coordinator, entry),
             MiViaRssiSensor(coordinator, entry),
             MiViaGattInventorySensor(coordinator, entry),
             *[
@@ -43,11 +42,6 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
                 for key, name, icon in (
                     ("ble_mtu", "BLE MTU", "mdi:arrow-left-right"),
                     ("device_info_service_found", "Device Information service found", "mdi:bluetooth-settings"),
-                    ("battery_characteristic_handle", "Battery characteristic handle", "mdi:identifier"),
-                    ("battery_cccd_found", "Battery CCCD found", "mdi:bell-check"),
-                    ("battery_cccd_handle", "Battery CCCD handle", "mdi:identifier"),
-                    ("battery_write_attempted", "Battery write attempted", "mdi:upload"),
-                    ("battery_raw_response", "Battery raw response", "mdi:code-braces"),
                     ("connection_state", "Connection state", "mdi:bluetooth-connect"),
                     ("last_stage", "Last communication stage", "mdi:timeline-text-outline"),
                     ("last_error", "Last BLE error", "mdi:alert-circle-outline"),
@@ -60,14 +54,6 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
                     ("tx_last_seen", "Last TX time", "mdi:clock-outline"),
                     ("last_success", "Last successful update", "mdi:check-circle-outline"),
                     ("connection_duration", "Last connection duration", "mdi:timer-outline"),
-                    ("battery_service_found", "Battery GATT service found", "mdi:bluetooth-settings"),
-                    ("battery_characteristic_properties", "Battery GATT properties", "mdi:bluetooth-settings"),
-                    ("battery_write_mode", "Battery write mode", "mdi:upload"),
-                    ("battery_notify_supported", "Battery notifications supported", "mdi:bell-check"),
-                    ("battery_notify_started", "Battery notifications enabled", "mdi:bell-check"),
-                    ("battery_request_sent", "Battery request sent", "mdi:send"),
-                    ("battery_response_received", "Battery response received", "mdi:battery-check"),
-                    ("serial_response_received", "Serial number response received", "mdi:identifier"),
                 )
             ],
         ]
@@ -147,20 +133,6 @@ class MiViaActiveCaloriesSensor(MiViaBaseSensor):
         )
 
 
-class MiViaBatterySensor(MiViaBaseSensor):
-    """Battery percentage reported by the watch."""
-
-    _attr_device_class = SensorDeviceClass.BATTERY
-    _attr_native_unit_of_measurement = PERCENTAGE
-    _attr_state_class = "measurement"
-
-    def __init__(self, coordinator: MiViaCoordinator, entry) -> None:
-        super().__init__(
-            coordinator, entry, "battery", "Battery", "mdi:battery", PERCENTAGE
-        )
-
-
-
 class MiViaDistanceRawSensor(MiViaBaseSensor):
     """Raw distance field; unit conversion is not confirmed yet."""
 
@@ -209,10 +181,6 @@ class MiViaGattInventorySensor(MiViaBaseSensor):
         return {
             "services": self.coordinator.data.get("gatt_inventory", []),
             "device_info_read_status": self.coordinator.data.get("device_info_read_status", {}),
-            "battery_write_mode": self.coordinator.data.get("battery_write_mode"),
-            "battery_characteristic_properties": self.coordinator.data.get(
-                "battery_characteristic_properties"
-            ),
         }
 
 

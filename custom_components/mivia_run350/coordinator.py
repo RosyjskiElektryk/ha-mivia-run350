@@ -15,11 +15,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
-    BATTERY_CONTROL_CHARACTERISTIC_UUID,
-    BATTERY_LEVEL_CHARACTERISTIC_UUID,
-    BATTERY_SERVICE_UUID,
-    BATTERY_NOTIFICATION_TIMEOUT,
-    BATTERY_RESPONSE_LENGTH,
     CONF_ADDRESS,
     CONTROL_POINT_CHARACTERISTIC_UUID,
     DOMAIN,
@@ -27,9 +22,6 @@ from .const import (
     DEVICE_INFO_SERVICE_UUID,
     DIAGNOSTIC_CHANNELS,
     EVENT_INSTANTANEOUS_DATA,
-    OPCODE_GET_BATTERY_LEVEL,
-    OPCODE_GET_DEVICE_INFO,
-    OPCODE_GET_SERIAL_NUMBER,
     OPCODE_INSTANTANEOUS_DATA,
 )
 
@@ -123,29 +115,8 @@ def parse_notification(data: bytes, struct_version: int | None) -> dict | None:
     }
 
 
-def parse_battery_notification(data: bytes) -> dict | None:
-    """Decode a proprietary MiWell battery-level response."""
-    if (
-        len(data) < BATTERY_RESPONSE_LENGTH
-        or data[0] != OPCODE_GET_DEVICE_INFO
-        or data[1] != OPCODE_GET_BATTERY_LEVEL
-    ):
-        return None
-
-    # The Android API maps data[2] == 0 to charging and data[3] to level.
-    level = data[3] & 0xFF
-    if level > 100:
-        _LOGGER.warning("MiVia returned an out-of-range battery level: %s", level)
-        return None
-
-    return {
-        "battery": level,
-        "is_charging": data[2] == 0,
-    }
-
-
 class MiViaCoordinator(DataUpdateCoordinator[dict]):
-    """Fetch instantaneous and battery data from the watch over BLE."""
+    """Fetch instantaneous activity data from the watch over BLE."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.address = entry.data[CONF_ADDRESS]
@@ -203,13 +174,7 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
             )
 
         instantaneous_received = asyncio.Event()
-        battery_received = asyncio.Event()
-        serial_received = asyncio.Event()
         instantaneous_struct_version: int | None = None
-        battery_notify_started = False
-        battery_request_sent = False
-        battery_write_response = False
-        battery_write_supported = False
         diagnostic_notify_started: list[str] = []
 
         def record_diagnostic_packet(channel: str, raw: bytes) -> None:
@@ -243,26 +208,6 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
             if parsed is not None:
                 packet_data.update(parsed)
                 instantaneous_received.set()
-
-        def battery_handler(_sender, payload: bytearray) -> None:
-            raw = bytes(payload)
-            if raw[:2] == bytes((OPCODE_GET_DEVICE_INFO, OPCODE_GET_SERIAL_NUMBER)):
-                # 0F 02 <model, 2 bytes> <serial number>. Do not keep the serial.
-                record_diagnostic_packet("e00a", raw[:4])
-                serial_received.set()
-                return
-            packet_data["battery_raw_response"] = raw.hex(" ")
-            record_diagnostic_packet("e00a", raw)
-            _LOGGER.debug("MiVia RX battery %s: %s", _sender, raw.hex(" "))
-            parsed = parse_battery_notification(raw)
-            if parsed is not None:
-                _LOGGER.debug("MiVia battery parsed: %s", parsed)
-                packet_data.update(parsed)
-                battery_received.set()
-            else:
-                _LOGGER.debug(
-                    "MiVia battery-channel notification did not match 0F 17 response"
-                )
 
         def make_diagnostic_handler(channel: str):
             """Create a handler that records raw packets from one GATT channel."""
@@ -392,118 +337,8 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
                             )
                 packet_data["device_info_read_status"] = device_info_status
 
-            # Standard Battery Level, in case the watch exposes it.
-            level_characteristic = client.services.get_characteristic(
-                BATTERY_LEVEL_CHARACTERISTIC_UUID
-            )
-            if level_characteristic is not None:
-                try:
-                    level = bytes(await client.read_gatt_char(level_characteristic))
-                    if level and level[0] <= 100:
-                        packet_data["battery"] = level[0]
-                except Exception:  # noqa: BLE001
-                    _LOGGER.debug("MiVia Battery Level read failed", exc_info=True)
-
-            # 0F 17 goes to this MiWell characteristic.
-            # Select the GATT write mode from the properties reported by the watch.
-            battery_service = next(
-                (
-                    service
-                    for service in client.services
-                    if service.uuid.lower() == BATTERY_SERVICE_UUID.lower()
-                ),
-                None,
-            )
-            packet_data["battery_service_found"] = battery_service is not None
-            battery_characteristic = (
-                next(
-                    (
-                        characteristic
-                        for characteristic in battery_service.characteristics
-                        if characteristic.uuid.lower()
-                        == BATTERY_CONTROL_CHARACTERISTIC_UUID.lower()
-                    ),
-                    None,
-                )
-                if battery_service is not None
-                else None
-            )
-            packet_data["battery_characteristic_handle"] = (
-                battery_characteristic.handle if battery_characteristic is not None else None
-            )
-            battery_cccd = (
-                next((descriptor for descriptor in battery_characteristic.descriptors
-                      if descriptor.uuid.lower() == "00002902-0000-1000-8000-00805f9b34fb"), None)
-                if battery_characteristic is not None else None
-            )
-            packet_data["battery_cccd_found"] = battery_cccd is not None
-            packet_data["battery_cccd_handle"] = battery_cccd.handle if battery_cccd else None
-            if battery_characteristic is not None:
-                battery_properties = {
-                    prop.lower() for prop in battery_characteristic.properties
-                }
-                packet_data["battery_characteristic_properties"] = ", ".join(
-                    sorted(battery_properties)
-                )
-                if "write-without-response" in battery_properties:
-                    battery_write_supported = True
-                    battery_write_response = False
-                    packet_data["battery_write_mode"] = "without_response"
-                elif "write" in battery_properties:
-                    battery_write_supported = True
-                    battery_write_response = True
-                    packet_data["battery_write_mode"] = "with_response"
-                else:
-                    packet_data["battery_write_mode"] = "unsupported"
-                    _LOGGER.warning(
-                        "MiVia battery characteristic has no supported write property: %s",
-                        sorted(battery_properties),
-                    )
-            else:
-                packet_data["battery_characteristic_properties"] = "not_found"
-                packet_data["battery_write_mode"] = "not_found"
-                _LOGGER.warning(
-                    "MiVia battery characteristic %s was not found in GATT",
-                    BATTERY_CONTROL_CHARACTERISTIC_UUID,
-                )
-
-            packet_data["battery_notify_supported"] = (
-                battery_characteristic is not None
-                and bool(
-                    {"notify", "indicate"}.intersection(
-                        prop.lower() for prop in battery_characteristic.properties
-                    )
-                )
-            )
-            packet_data["battery_notify_started"] = False
-            packet_data["battery_request_sent"] = False
-            packet_data["battery_write_attempted"] = False
-            packet_data["battery_raw_response"] = None
-            packet_data["battery_response_received"] = False
-            set_stage("subscribe_battery")
-            if packet_data["battery_notify_supported"]:
-                try:
-                    await client.start_notify(
-                        BATTERY_CONTROL_CHARACTERISTIC_UUID, battery_handler
-                    )
-                    battery_notify_started = True
-                    packet_data["battery_notify_started"] = True
-                    _LOGGER.debug(
-                        "MiVia battery notifications enabled on %s",
-                        BATTERY_CONTROL_CHARACTERISTIC_UUID,
-                    )
-                except Exception:  # noqa: BLE001
-                    _LOGGER.warning(
-                        "Could not subscribe to MiVia battery notifications; "
-                        "continuing with activity data",
-                        exc_info=True,
-                    )
-            else:
-                _LOGGER.warning(
-                    "MiVia battery characteristic does not advertise notify/indicate; "
-                    "battery polling is disabled"
-                )
-
+            # Proprietary MiWell characteristics are observed passively only.
+            # No battery command is sent until its protocol is verified.
             set_stage("subscribe_mercury")
             await client.start_notify(
                 CONTROL_POINT_CHARACTERISTIC_UUID, instantaneous_handler
@@ -512,7 +347,6 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
             # Subscribe to every additional notify/indicate characteristic.
             # This is passive diagnostics: no undocumented writes are sent.
             known_characteristics = {
-                BATTERY_CONTROL_CHARACTERISTIC_UUID.lower(),
                 CONTROL_POINT_CHARACTERISTIC_UUID.lower(),
             }
             channel_by_uuid = {
@@ -567,90 +401,11 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
                 instantaneous_received.wait(), timeout=NOTIFICATION_TIMEOUT
             )
 
-            # Battery data is optional; a failure must not block activity updates.
-            set_stage("request_battery")
-            if (
-                battery_notify_started
-                and battery_characteristic is not None
-                and battery_write_supported
-            ):
-                try:
-                    battery_command = bytes(
-                        (OPCODE_GET_DEVICE_INFO, OPCODE_GET_BATTERY_LEVEL)
-                    )
-                    _LOGGER.debug(
-                        "MiVia TX battery characteristic=%s response=%s payload=%s",
-                        BATTERY_CONTROL_CHARACTERISTIC_UUID,
-                        battery_write_response,
-                        battery_command.hex(" "),
-                    )
-                    record_tx("e00a", battery_command)
-                    packet_data["battery_write_attempted"] = True
-                    await client.write_gatt_char(
-                        BATTERY_CONTROL_CHARACTERISTIC_UUID,
-                        battery_command,
-                        response=battery_write_response,
-                    )
-                    battery_request_sent = True
-                    packet_data["battery_request_sent"] = True
-                except Exception as err:  # noqa: BLE001
-                    packet_data["last_error"] = (
-                        "Battery request write failed: "
-                        + str(err).replace(self.address, _mask_address(self.address))[:180]
-                    )
-                    increment_counter("ble_error_count")
-                    _LOGGER.warning(
-                        "Could not request MiVia battery data; continuing with activity data",
-                        exc_info=True,
-                    )
-
-
-            # Battery data is optional: never fail the refresh because of it.
-            set_stage("wait_battery")
-            if battery_request_sent:
-                try:
-                    await asyncio.wait_for(
-                        battery_received.wait(),
-                        timeout=BATTERY_NOTIFICATION_TIMEOUT,
-                    )
-                except asyncio.TimeoutError:
-                    increment_counter("timeout_count")
-                    packet_data["last_error"] = "Battery response timeout"
-                    _LOGGER.warning("MiVia battery response timed out")
-
-                    # Resending 0F 17 has not helped. Ask for the serial number
-                    # (0F 02) instead, which the companion app's Mercury code can
-                    # also request: a reply shows that the watch processes e00a
-                    # commands at all.
-                    set_stage("probe_serial_number")
-                    probe_command = bytes(
-                        (OPCODE_GET_DEVICE_INFO, OPCODE_GET_SERIAL_NUMBER)
-                    )
-                    try:
-                        record_tx("e00a", probe_command)
-                        await client.write_gatt_char(
-                            BATTERY_CONTROL_CHARACTERISTIC_UUID,
-                            probe_command,
-                            response=battery_write_response,
-                        )
-                        await asyncio.wait_for(
-                            serial_received.wait(),
-                            timeout=BATTERY_NOTIFICATION_TIMEOUT,
-                        )
-                    except Exception:  # noqa: BLE001
-                        _LOGGER.debug(
-                            "MiVia serial number request got no reply", exc_info=True
-                        )
-                    packet_data["serial_response_received"] = serial_received.is_set()
-
-            packet_data["battery_response_received"] = battery_received.is_set()
+            # Proprietary wearable channels remain passive. Battery polling is
+            # intentionally disabled until the companion-app protocol is verified.
             packet_data["connection_state"] = "idle"
             packet_data["last_stage"] = "complete"
             packet_data["last_success"] = datetime.now(timezone.utc)
-            if battery_received.is_set():
-                packet_data["last_error"] = None
-            elif battery_request_sent and "last_error" not in packet_data:
-                packet_data["last_error"] = "Battery response timeout or no valid response"
             packet_data["connection_duration"] = (
                 datetime.now(timezone.utc) - started_at
             ).total_seconds()
@@ -695,7 +450,6 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
             if client is not None and client.is_connected:
                 for characteristic in (
                     CONTROL_POINT_CHARACTERISTIC_UUID,
-                    BATTERY_CONTROL_CHARACTERISTIC_UUID,
                     *diagnostic_notify_started,
                 ):
                     try:
