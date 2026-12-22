@@ -174,15 +174,19 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
             )
 
         debug_enabled = _LOGGER.isEnabledFor(logging.DEBUG)
-        rssi = getattr(device, "rssi", None)
-        if isinstance(rssi, (int, float)):
+        # BLEDevice has no RSSI; it comes with the last advertisement.
+        service_info = bluetooth.async_last_service_info(
+            self.hass, self.address, connectable=True
+        )
+        rssi = service_info.rssi if service_info else None
+        if rssi is not None:
             self._last_data["rssi"] = rssi
         if debug_enabled:
             _LOGGER.debug(
                 "MiVia BLE device selected: address=%s name=%s rssi=%s",
                 _mask_address(getattr(device, "address", self.address)),
                 getattr(device, "name", None),
-                getattr(device, "rssi", None),
+                rssi,
             )
 
         instantaneous_received = asyncio.Event()
