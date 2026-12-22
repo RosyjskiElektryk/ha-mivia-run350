@@ -67,6 +67,7 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
                     ("battery_notify_started", "Battery notifications enabled", "mdi:bell-check"),
                     ("battery_request_sent", "Battery request sent", "mdi:send"),
                     ("battery_response_received", "Battery response received", "mdi:battery-check"),
+                    ("serial_response_received", "Serial number response received", "mdi:identifier"),
                 )
             ],
         ]
