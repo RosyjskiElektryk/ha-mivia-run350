@@ -147,7 +147,7 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
     async def _async_update_data(self) -> dict:
         """Connect, subscribe to notifications and request watch data."""
         started_at = datetime.now(timezone.utc)
-        packet_data: dict = {"battery_level": None, "is_charging": None}
+        packet_data: dict = {}
 
         def increment_counter(key: str) -> None:
             packet_data[key] = packet_data.get(key, self._last_data.get(key, 0)) + 1
@@ -338,6 +338,10 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
             packet_data["gatt_inventory"] = gatt_inventory
             packet_data["gatt_service_count"] = len(gatt_inventory)
 
+            # Reset battery values only after a successful connection/GATT discovery;
+            # a failed connection should not erase the last known reading.
+            packet_data["battery_level"] = None
+            packet_data["is_charging"] = None
             # Read standard battery characteristics only when the watch exposes them.
             battery_service = next(
                 (service for service in client.services
@@ -381,7 +385,7 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
                             )
                             packet_data["battery_power_state_raw"] = raw_value.hex(" ")
                         elif key == "battery_level_state" and raw_value:
-                            if raw_value[0] <= 100 and "battery_level" not in packet_data:
+                            if raw_value[0] <= 100 and packet_data.get("battery_level") is None:
                                 packet_data["battery_level"] = raw_value[0]
                             if len(raw_value) > 1:
                                 charging_state = (raw_value[1] & 0x30) >> 4
