@@ -12,7 +12,7 @@ Experimental custom integration for reading data from the **MiVia Run 350** over
 - Send the instantaneous-data enable command `40 01`.
 - Decode version-0 instantaneous packets.
 - Expose steps, total calories, active calories, raw distance, and raw active time.
-- Expose RSSI and raw advertisement metadata from Home Assistant's Bluetooth scanner.
+- Expose RSSI and raw advertisement metadata from Home Assistant's Bluetooth scanner. Advertisement lookup uses `connectable=False` to include non-connectable scanner observations; the GATT connection itself still uses a connectable device.
 - Expose experimental BLE diagnostics for notification traffic and connection state.
 - Read the standard Bluetooth Device Information Service when available (firmware, software, hardware, model, and manufacturer revisions).
 - Expose the discovered GATT service/characteristic/descriptor inventory and standard battery-service capability diagnostics.
