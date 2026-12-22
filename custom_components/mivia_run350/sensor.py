@@ -16,12 +16,14 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
     async_add_entities(
         [
             MiViaStepsSensor(coordinator, entry),
+            MiViaBatterySensor(coordinator, entry),
             MiViaCaloriesSensor(coordinator, entry),
             MiViaActiveCaloriesSensor(coordinator, entry),
             MiViaDistanceRawSensor(coordinator, entry),
             MiViaActiveTimeRawSensor(coordinator, entry),
             MiViaRssiSensor(coordinator, entry),
             MiViaGattInventorySensor(coordinator, entry),
+            MiViaE00aTestSensor(coordinator, entry),
             *[
                 MiViaSystemDiagnosticSensor(coordinator, entry, key, name, icon)
                 for key, name, icon in (
@@ -42,6 +44,9 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
                 for key, name, icon in (
                     ("ble_mtu", "BLE MTU", "mdi:arrow-left-right"),
                     ("device_info_service_found", "Device Information service found", "mdi:bluetooth-settings"),
+                    ("standard_battery_service_found", "Standard Battery Service found", "mdi:battery"),
+                    ("battery_level_characteristic_found", "Battery Level characteristic found", "mdi:battery-outline"),
+                    ("battery_power_state_characteristic_found", "Battery Power State characteristic found", "mdi:battery-charging-outline"),
                     ("connection_state", "Connection state", "mdi:bluetooth-connect"),
                     ("last_stage", "Last communication stage", "mdi:timeline-text-outline"),
                     ("last_error", "Last BLE error", "mdi:alert-circle-outline"),
@@ -92,6 +97,20 @@ class MiViaBaseSensor(CoordinatorEntity[MiViaCoordinator], SensorEntity):
     def native_value(self):
         """Return the latest value for this measurement."""
         return self.coordinator.data.get(self._key)
+
+
+class MiViaBatterySensor(MiViaBaseSensor):
+    """Battery percentage, when the watch exposes the standard GATT value."""
+
+    _attr_device_class = SensorDeviceClass.BATTERY
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = "measurement"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: MiViaCoordinator, entry) -> None:
+        super().__init__(
+            coordinator, entry, "battery_level", "Battery", "mdi:battery"
+        )
 
 
 class MiViaStepsSensor(MiViaBaseSensor):
@@ -166,6 +185,17 @@ class MiViaRssiSensor(MiViaBaseSensor):
     def __init__(self, coordinator: MiViaCoordinator, entry) -> None:
         super().__init__(coordinator, entry, "rssi", "Bluetooth signal", "mdi:bluetooth")
 
+    @property
+    def extra_state_attributes(self):
+        """Expose advertisement metadata for protocol investigation."""
+        return {
+            "local_name": self.coordinator.data.get("advertisement_local_name"),
+            "connectable": self.coordinator.data.get("advertisement_connectable"),
+            "service_uuids": self.coordinator.data.get("advertisement_service_uuids", []),
+            "manufacturer_data": self.coordinator.data.get("advertisement_manufacturer_data", {}),
+            "service_data": self.coordinator.data.get("advertisement_service_data", {}),
+        }
+
 
 class MiViaGattInventorySensor(MiViaBaseSensor):
     """Summary of the discovered GATT database, with full inventory as attributes."""
@@ -181,6 +211,28 @@ class MiViaGattInventorySensor(MiViaBaseSensor):
         return {
             "services": self.coordinator.data.get("gatt_inventory", []),
             "device_info_read_status": self.coordinator.data.get("device_info_read_status", {}),
+            "battery_read_status": self.coordinator.data.get("battery_read_status", {}),
+            "battery_level_state_characteristic_found": self.coordinator.data.get("battery_level_state_characteristic_found"),
+            "battery_power_state_raw": self.coordinator.data.get("battery_power_state_raw"),
+        }
+
+
+class MiViaE00aTestSensor(MiViaBaseSensor):
+    """Result of the manual E00A test, with the raw replies as attributes."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: MiViaCoordinator, entry) -> None:
+        super().__init__(
+            coordinator, entry, "e00a_test_result", "E00A test result", "mdi:test-tube"
+        )
+
+    @property
+    def extra_state_attributes(self):
+        """Expose the packets received after the request."""
+        return {
+            "replies": self.coordinator.data.get("e00a_test_replies", []),
+            "tested_at": self.coordinator.data.get("e00a_test_time"),
         }
 
 
