@@ -12,14 +12,15 @@ Experimental custom integration for reading data from the **MiVia Run 350** over
 - Send the instantaneous-data enable command `40 01`.
 - Decode version-0 instantaneous packets.
 - Expose steps, total calories, active calories, raw distance, and raw active time.
-- Expose RSSI when it is available from Home Assistant's Bluetooth scanner.
+- Expose RSSI and raw advertisement metadata from Home Assistant's Bluetooth scanner.
 - Expose experimental BLE diagnostics for notification traffic and connection state.
 - Read the standard Bluetooth Device Information Service when available (firmware, software, hardware, model, and manufacturer revisions).
-- Expose the discovered GATT service/characteristic/descriptor inventory and additional battery write/CCCD diagnostics.
+- Expose the discovered GATT service/characteristic/descriptor inventory and standard battery-service capability diagnostics.
+- Provide a one-shot **Test E00A** button that sends `0F 02` only when explicitly pressed; the result distinguishes a matching response prefix, another notification, or no notification.
 
 The version-0 Mercury payload is decoded as big-endian fields: distance (u32), steps (u32), active time (u32), total calories (u16), active calories (u16). Distance and active-time fields are exposed as raw values because their units/scaling have not yet been independently verified.
 
-Battery polling is currently disabled. The `0F 17` write previously attempted on the proprietary `e00a` characteristic produced no response on the tested watch, and its meaning has not been verified. Proprietary wearable characteristics are monitored passively; no undocumented commands are sent.
+Battery polling is currently disabled. The `0F 17` write previously attempted on the proprietary `e00a` characteristic produced no response on the tested watch, and its meaning has not been verified for the Run 350. If the standard Battery Service (`180F`) is exposed, the integration reads Battery Level (`2A19`) and, when available, Battery Power State (`2A1A`) or Battery Level State (`2A1B`). The tested watch did not expose `180F`. Proprietary wearable characteristics are monitored passively during normal updates; the `0F 02` diagnostic write occurs only after an explicit button press. E00A payloads are redacted to avoid retaining a possible serial number.
 
 ## Install manually
 
