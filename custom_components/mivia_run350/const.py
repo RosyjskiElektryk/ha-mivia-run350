@@ -38,8 +38,9 @@ DIAGNOSTIC_CHANNELS = {
     "1012": "0a0a1012-0a00-1000-8000-00805f9b34fb",
 }
 
-# Manual E00A test (button). 0F 02 is the serial number request that the
-# companion app's library defines for this watch; the app itself never calls it.
+# Manual E00A probe. The low-level getDeviceUUID() method sends 0F 02;
+# the Mercury wrapper exposes it as requestSerialNumber/MitacUUIDCallback.
+# Its response contains a device UUID and model bytes, not a proven serial field.
 E00A_CHARACTERISTIC_UUID = DIAGNOSTIC_CHANNELS["e00a"]
 E00A_TEST_COMMAND = bytes((0x0F, 0x02))
 E00A_TEST_REPLY_TIMEOUT = 2
