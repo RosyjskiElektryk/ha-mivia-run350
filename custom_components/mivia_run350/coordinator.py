@@ -16,11 +16,19 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .const import (
     CONF_ADDRESS,
+    BATTERY_LEVEL_STATE_UUID,
+    BATTERY_LEVEL_STATUS_UUID,
+    BATTERY_LEVEL_UUID,
+    BATTERY_POWER_STATE_UUID,
+    BATTERY_SERVICE_UUID,
     CONTROL_POINT_CHARACTERISTIC_UUID,
     DOMAIN,
     DEVICE_INFO_CHARACTERISTICS,
     DEVICE_INFO_SERVICE_UUID,
     DIAGNOSTIC_CHANNELS,
+    E00A_CHARACTERISTIC_UUID,
+    E00A_TEST_COMMAND,
+    E00A_TEST_REPLY_TIMEOUT,
     EVENT_INSTANTANEOUS_DATA,
     OPCODE_INSTANTANEOUS_DATA,
 )
@@ -121,12 +129,21 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.address = entry.data[CONF_ADDRESS]
         self._last_data: dict = {}
+        self._e00a_test_requested = False
         super().__init__(
             hass,
             _LOGGER,
             name=DOMAIN,
             update_interval=timedelta(minutes=1),
         )
+
+    def request_e00a_test(self) -> None:
+        """Run the E00A test during the next successful update.
+
+        No refresh is forced: it could overlap a scheduled one and open a
+        second connection to the watch.
+        """
+        self._e00a_test_requested = True
 
     async def _async_update_data(self) -> dict:
         """Connect, subscribe to notifications and request watch data."""
@@ -162,20 +179,38 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
             )
 
         debug_enabled = _LOGGER.isEnabledFor(logging.DEBUG)
-        rssi = getattr(device, "rssi", None)
-        if isinstance(rssi, (int, float)):
-            self._last_data["rssi"] = rssi
+        # RSSI and advertisement payload belong to the latest scanner service info.
+        service_info = bluetooth.async_last_service_info(
+            self.hass, self.address, connectable=False
+        )
+        rssi = service_info.rssi if service_info else None
+        packet_data["rssi"] = rssi
+        if service_info is not None:
+            packet_data["advertisement_local_name"] = service_info.name
+            packet_data["advertisement_connectable"] = service_info.connectable
+            packet_data["advertisement_service_uuids"] = list(service_info.service_uuids or [])
+            packet_data["advertisement_manufacturer_data"] = {
+                str(company_id): bytes(value).hex(" ")
+                for company_id, value in (service_info.manufacturer_data or {}).items()
+            }
+            packet_data["advertisement_service_data"] = {
+                str(uuid): bytes(value).hex(" ")
+                for uuid, value in (service_info.service_data or {}).items()
+            }
         if debug_enabled:
             _LOGGER.debug(
                 "MiVia BLE device selected: address=%s name=%s rssi=%s",
                 _mask_address(getattr(device, "address", self.address)),
                 getattr(device, "name", None),
-                getattr(device, "rssi", None),
+                rssi,
             )
 
         instantaneous_received = asyncio.Event()
         instantaneous_struct_version: int | None = None
         diagnostic_notify_started: list[str] = []
+        e00a_packets: list[str] = []
+        e00a_reply_prefix_matched = False
+        e00a_received = asyncio.Event()
 
         def record_diagnostic_packet(channel: str, raw: bytes) -> None:
             """Store packet count, payload and timestamp for a GATT channel."""
@@ -184,7 +219,10 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
             packet_data[count_key] = packet_data.get(
                 count_key, self._last_data.get(count_key, 0)
             ) + 1
-            packet_data[f"{prefix}_last_packet"] = raw.hex(" ")
+            # E00A may carry a serial number: retain only an opcode preview.
+            packet_data[f"{prefix}_last_packet"] = raw[:2].hex(" ") if channel == "e00a" else raw.hex(" ")
+            if channel == "e00a":
+                packet_data[f"{prefix}_last_packet_length"] = len(raw)
             packet_data[f"{prefix}_last_seen"] = datetime.now(timezone.utc)
             increment_counter("rx_count")
 
@@ -210,15 +248,26 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
                 instantaneous_received.set()
 
         def make_diagnostic_handler(channel: str):
-            """Create a handler that records raw packets from one GATT channel."""
+            """Create a handler that records notification metadata."""
             def handler(_sender, payload: bytearray) -> None:
+                nonlocal e00a_reply_prefix_matched
                 raw = bytes(payload)
                 record_diagnostic_packet(channel, raw)
+                if channel == "e00a":
+                    matched = raw[:2] == E00A_TEST_COMMAND
+                    e00a_reply_prefix_matched = e00a_reply_prefix_matched or matched
+                    e00a_packets.append(
+                        f"length={len(raw)}, prefix={raw[:2].hex(' ')}, matches_0f02={matched}"
+                    )
+                    e00a_received.set()
+                    _LOGGER.debug(
+                        "MiVia RX diagnostic channel=e00a sender=%s length=%s prefix=%s matches_0f02=%s",
+                        _sender, len(raw), raw[:2].hex(" "), matched,
+                    )
+                    return
                 _LOGGER.debug(
                     "MiVia RX diagnostic channel=%s sender=%s payload=%s",
-                    channel,
-                    _sender,
-                    raw.hex(" "),
+                    channel, _sender, raw.hex(" "),
                 )
             return handler
 
@@ -289,6 +338,85 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
                 gatt_inventory.append(service_info)
             packet_data["gatt_inventory"] = gatt_inventory
             packet_data["gatt_service_count"] = len(gatt_inventory)
+
+            # Reset battery values only after a successful connection/GATT discovery;
+            # a failed connection should not erase the last known reading.
+            packet_data["battery_level"] = None
+            packet_data["is_charging"] = None
+            # Read standard battery characteristics only when the watch exposes them.
+            battery_service = next(
+                (service for service in client.services
+                 if service.uuid.lower() == BATTERY_SERVICE_UUID.lower()),
+                None,
+            )
+            packet_data["standard_battery_service_found"] = battery_service is not None
+            battery_read_status = {}
+            battery_characteristics = (
+                ("battery_level", BATTERY_LEVEL_UUID),
+                ("battery_power_state", BATTERY_POWER_STATE_UUID),
+                ("battery_level_state", BATTERY_LEVEL_STATE_UUID),
+                ("battery_level_status", BATTERY_LEVEL_STATUS_UUID),
+            )
+            if battery_service is not None:
+                for key, char_uuid in battery_characteristics:
+                    characteristic = next(
+                        (char for char in battery_service.characteristics
+                         if char.uuid.lower() == char_uuid.lower()),
+                        None,
+                    )
+                    packet_data[f"{key}_characteristic_found"] = characteristic is not None
+                    if characteristic is None:
+                        battery_read_status[key] = "not_present"
+                        continue
+                    if "read" not in {prop.lower() for prop in characteristic.properties}:
+                        battery_read_status[key] = "not_readable"
+                        continue
+                    try:
+                        raw_value = bytes(await client.read_gatt_char(char_uuid))
+                        battery_read_status[key] = "read"
+                        if key == "battery_level" and raw_value and raw_value[0] <= 100:
+                            packet_data["battery_level"] = raw_value[0]
+                        elif key == "battery_power_state" and raw_value:
+                            # Battery Power State bits 5:4 encode charging:
+                            # 0 unknown, 1 not chargeable, 2 not charging, 3 charging.
+                            charging_state = (raw_value[0] & 0x30) >> 4
+                            packet_data["is_charging"] = (
+                                True if charging_state == 3
+                                else False if charging_state in (1, 2)
+                                else None
+                            )
+                            packet_data["battery_power_state_raw"] = raw_value.hex(" ")
+                        elif key == "battery_level_state" and raw_value:
+                            # 0x2A1B is the legacy Battery Level State characteristic.
+                            # Its layout is not the Battery Level Status (0x2BED)
+                            # layout; retain the raw value without guessing fields.
+                            packet_data["battery_level_state_raw"] = raw_value.hex(" ")
+                        elif key == "battery_level_status" and raw_value:
+                            # 0x2BED: Flags, 2-byte Power State, then optional
+                            # Identifier (bit 0), Battery Level (bit 1), and
+                            # Additional Status (bit 2).
+                            flags = raw_value[0]
+                            offset = 3
+                            if flags & 0x01:
+                                offset += 2
+                            if flags & 0x02 and len(raw_value) > offset:
+                                level = raw_value[offset]
+                                if level <= 100 and packet_data.get("battery_level") is None:
+                                    packet_data["battery_level"] = level
+                            packet_data["battery_level_status_raw"] = raw_value.hex(" ")
+                    except Exception as err:  # noqa: BLE001
+                        battery_read_status[key] = f"read_failed: {type(err).__name__}"
+                        _LOGGER.debug(
+                            "MiVia standard battery characteristic read failed: %s",
+                            char_uuid,
+                            exc_info=True,
+                        )
+            else:
+                packet_data["battery_level_characteristic_found"] = False
+                packet_data["battery_power_state_characteristic_found"] = False
+                packet_data["battery_level_state_characteristic_found"] = False
+                packet_data["battery_level_status_characteristic_found"] = False
+            packet_data["battery_read_status"] = battery_read_status
 
             # Read only standard Device Information characteristics when exposed.
             device_info_service = next(
@@ -401,8 +529,43 @@ class MiViaCoordinator(DataUpdateCoordinator[dict]):
                 instantaneous_received.wait(), timeout=NOTIFICATION_TIMEOUT
             )
 
-            # Proprietary wearable channels remain passive. Battery polling is
-            # intentionally disabled until the companion-app protocol is verified.
+            # Proprietary wearable channels stay passive unless the user pressed
+            # the test button. Battery polling stays disabled.
+            if self._e00a_test_requested:
+                self._e00a_test_requested = False
+                set_stage("e00a_test")
+                e00a_packets.clear()
+                e00a_reply_prefix_matched = False
+                e00a_received.clear()
+                if E00A_CHARACTERISTIC_UUID not in diagnostic_notify_started:
+                    result = "not run: e00a notifications not enabled"
+                else:
+                    try:
+                        record_tx("e00a", E00A_TEST_COMMAND)
+                        await client.write_gatt_char(
+                            E00A_CHARACTERISTIC_UUID,
+                            E00A_TEST_COMMAND,
+                            response=False,
+                        )
+                        try:
+                            await asyncio.wait_for(
+                                e00a_received.wait(), timeout=E00A_TEST_REPLY_TIMEOUT
+                            )
+                        except asyncio.TimeoutError:
+                            pass
+                        result = (
+                            "matching 0F 02 prefix" if e00a_reply_prefix_matched
+                            else "notification received, format unverified" if e00a_packets
+                            else "no notification"
+                        )
+                    except Exception as err:  # noqa: BLE001
+                        # A failed test must not discard the activity data.
+                        _LOGGER.warning("MiVia E00A test failed", exc_info=True)
+                        result = f"failed: {type(err).__name__}"
+                packet_data["e00a_test_result"] = result
+                packet_data["e00a_test_replies"] = list(e00a_packets)
+                packet_data["e00a_test_time"] = datetime.now(timezone.utc)
+
             packet_data["connection_state"] = "idle"
             packet_data["last_stage"] = "complete"
             packet_data["last_success"] = datetime.now(timezone.utc)

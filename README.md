@@ -12,14 +12,15 @@ Experimental custom integration for reading data from the **MiVia Run 350** over
 - Send the instantaneous-data enable command `40 01`.
 - Decode version-0 instantaneous packets.
 - Expose steps, total calories, active calories, raw distance, and raw active time.
-- Expose RSSI when it is available from Home Assistant's Bluetooth scanner.
+- Expose RSSI and raw advertisement metadata from Home Assistant's Bluetooth scanner. Advertisement lookup uses `connectable=False` to include non-connectable scanner observations; the GATT connection itself still uses a connectable device.
 - Expose experimental BLE diagnostics for notification traffic and connection state.
 - Read the standard Bluetooth Device Information Service when available (firmware, software, hardware, model, and manufacturer revisions).
-- Expose the discovered GATT service/characteristic/descriptor inventory and additional battery write/CCCD diagnostics.
+- Expose the discovered GATT service/characteristic/descriptor inventory and standard battery-service capability diagnostics.
+- Provide a one-shot **Test E00A** button that sends `0F 02` only when explicitly pressed; the result distinguishes a notification with the `0F 02` prefix, another notification, or no notification.
 
 The version-0 Mercury payload is decoded as big-endian fields: distance (u32), steps (u32), active time (u32), total calories (u16), active calories (u16). Distance and active-time fields are exposed as raw values because their units/scaling have not yet been independently verified.
 
-Battery polling is currently disabled. The `0F 17` write previously attempted on the proprietary `e00a` characteristic produced no response on the tested watch, and its meaning has not been verified. Proprietary wearable characteristics are monitored passively; no undocumented commands are sent.
+Battery polling is currently disabled. In the decompiled legacy API, `0F 17` is `getBatteryLevel()` and is written to the proprietary `e00a` characteristic; its parser expects a response with the charging flag in byte 2 (`0` means charging) and battery percentage in byte 3. However, the Run/Mercury app flow has no call site for the legacy `requestBatteryLevel()` API, and the tested Run 350 returned no notification to this command. Its existence in the shared library therefore does not prove that this firmware supports it. If the standard Battery Service (`180F`) is exposed, the integration reads Battery Level (`2A19`) and, when available, Battery Power State (`2A1A`) or legacy Battery Level State (`2A1B`, raw only) and Battery Level Status (`2BED`). The tested watch did not expose `180F`. Proprietary wearable characteristics are monitored passively during normal updates; the `0F 02` device-UUID diagnostic write occurs only after an explicit button press. E00A payloads are redacted to avoid retaining a possible device UUID.
 
 ## Install manually
 
@@ -74,7 +75,7 @@ logger:
     bleak: debug
 ```
 
-Restart Home Assistant and inspect the logs if setup fails. Raw notifications from proprietary wearable channels are exposed as passive BLE diagnostics. No undocumented writes are sent.
+Restart Home Assistant and inspect the logs if setup fails. Raw notifications from proprietary wearable channels are exposed as passive BLE diagnostics, with E00A payloads redacted. Normal refreshes send only the confirmed Mercury `40 01` command; `0F 02` is sent only after pressing the diagnostic button.
 
 ## License
 
