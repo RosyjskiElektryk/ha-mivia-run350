@@ -14,18 +14,12 @@ Experimental custom integration for reading data from the **MiVia Run 350** over
 - Expose steps, total calories, active calories, raw distance, and raw active time.
 - Expose RSSI when it is available from Home Assistant's Bluetooth scanner.
 - Expose experimental BLE diagnostics for notification traffic and connection state.
-- Subscribe to the proprietary MiWell control characteristic and request battery data with `0F 17`.
-- Verify that the battery characteristic belongs to the expected MiWell service and advertises notify/indicate before subscribing.
-- Expose separate diagnostics for service discovery, notification capability, and subscription success.
 - Read the standard Bluetooth Device Information Service when available (firmware, software, hardware, model, and manufacturer revisions).
 - Expose the discovered GATT service/characteristic/descriptor inventory and additional battery write/CCCD diagnostics.
-- Select the battery write mode from the characteristic's advertised GATT properties.
-- Retry a missing battery request once; missing battery data does not block activity updates.
-- Expose battery percentage and charging state when the watch returns a valid battery response.
 
 The version-0 Mercury payload is decoded as big-endian fields: distance (u32), steps (u32), active time (u32), total calories (u16), active calories (u16). Distance and active-time fields are exposed as raw values because their units/scaling have not yet been independently verified.
 
-The companion app's battery response is decoded as: message type `0F`, subcommand `17`, charging flag, battery level. The app treats a charging flag byte of `00` as charging. The reported level is exposed as a percentage after checking that it is in the 0–100 range; this still needs validation across battery levels and charging states on physical hardware.
+Battery polling is currently disabled. The `0F 17` write previously attempted on the proprietary `e00a` characteristic produced no response on the tested watch, and its meaning has not been verified. Proprietary wearable characteristics are monitored passively; no undocumented commands are sent.
 
 ## Install manually
 
@@ -40,9 +34,8 @@ The watch must be available to Home Assistant's Bluetooth scanner. Close the ven
 
 ## Known limitations
 
-- The integration opens a BLE connection for each refresh and requests instantaneous and battery data. This is intentionally simple for initial protocol validation, not optimized for battery life.
+- The integration opens a BLE connection for each refresh and requests instantaneous activity data. Proprietary wearable channels are monitored passively; battery polling is not implemented because its command has not been verified.
 - A fresh instantaneous notification is expected within 10 seconds. If the watch is unavailable during startup, the integration remains loaded and retries on its normal coordinator interval; sensor values remain unavailable until the first successful read.
-- Battery polling is optional and has a separate response timeout. One retry is attempted; a missing battery response does not prevent steps/calories updates and the last known battery value is retained.
 - Only Mercury protocol structure version 0 is decoded.
 - Heart-rate events and historical activity/sleep data are not implemented yet.
 - The watch's advertised address may be private/randomized on some firmware; if it changes, reconfigure the integration.
@@ -81,7 +74,7 @@ logger:
     bleak: debug
 ```
 
-Restart Home Assistant and inspect the logs if setup fails. Battery diagnostics include the discovered GATT write properties, selected write mode, notification-subscription result, whether the request was sent, whether a valid response was received, raw notifications, and retry outcome. The integration also exposes these battery transport details as diagnostic entities.
+Restart Home Assistant and inspect the logs if setup fails. Raw notifications from proprietary wearable channels are exposed as passive BLE diagnostics. No undocumented writes are sent.
 
 ## License
 
